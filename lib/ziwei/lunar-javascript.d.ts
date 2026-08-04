@@ -15,4 +15,13 @@ declare module 'lunar-javascript' {
     static fromYmd(year: number, month: number, day: number): Solar;
     getLunar(): Lunar;
   }
+
+  const LunarUtil: {
+    ZHI_HIDE_GAN: Record<string, string[]>;
+    NAYIN: Record<string, string>;
+    getXun(ganZhi: string): string;
+    getXunKong(ganZhi: string): string;
+  };
+
+  export { LunarUtil, Solar };
 }

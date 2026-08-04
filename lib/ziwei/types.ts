@@ -1,13 +1,31 @@
 export interface BirthInfo {
-  year: number;      // Gregorian year
-  month: number;     // Gregorian month (1-12)
-  day: number;       // Gregorian day
-  hour: number;      // 时辰 branch index (0=子, 1=丑, ... 11=亥)
+  year: number;      // 出生地民用公历年
+  month: number;     // 出生地民用公历月 (1-12)
+  day: number;       // 出生地民用公历日
+  hour: number;      // 紫微时辰索引：0=早子，1-11=丑至亥，12=晚子
+  clockHour?: number;   // 出生地民用钟点
+  clockMinute?: number; // 出生地民用分钟
+  localMeanSolarYear?: number;   // 经度差校正后的地方平太阳日期
+  localMeanSolarMonth?: number;
+  localMeanSolarDay?: number;
+  localMeanSolarHour?: number;
+  localMeanSolarMinute?: number;
+  unknownTime?: boolean; // true 时，子时只作计算占位，时柱相关结论需降级
   gender: 'male' | 'female';
   name?: string;
   province?: string;   // 出生省份
   city?: string;       // 出生城市
-  longitude?: number;  // 出生地经度（用于真太阳时校正）
+  longitude?: number;  // 出生地经度（仅用于地方平太阳时的经度差校正）
+  timeZone?: string;   // IANA 出生时区；参考命例保留来源时区
+  utcOffsetMinutes?: number; // 出生时刻采用的 UTC 偏移，用于历史时区与标准经线
+  solarTermYear?: number;    // 同一出生瞬时换算到北京时间，供八字年/月节气边界
+  solarTermMonth?: number;
+  solarTermDay?: number;
+  solarTermHour?: number;
+  solarTermMinute?: number;
+  referenceId?: string;
+  referenceRevision?: number;
+  sourceTimePrecision?: 'minute' | 'rounded' | 'hour' | 'range' | 'shichen' | 'unknown';
 }
 
 export interface LunarInfo {
@@ -26,6 +44,41 @@ export interface Star {
   type: 'major' | 'minor' | 'lucky' | 'sha';
   siHua?: SiHua;
   brightness?: 'bright' | 'normal' | 'dim';  // 庙旺利陷
+  brightnessLabel?: string;                  // 原始庙旺得利平陷标记
+  scope?: 'origin' | ZiweiTransitScope;
+}
+
+export type ZiweiTransitScope = 'daxian' | 'liunian' | 'liuyue' | 'liuri' | 'liushi';
+export type ZiweiReadingScope = ZiweiTransitScope | 'hecan';
+
+export interface ZiweiTransitPalace {
+  branch: number;
+  name: string;
+  stars: Star[];
+  jiangqian12?: string;
+  suiqian12?: string;
+}
+
+export interface ZiweiTransitLayer {
+  key: string;
+  scope: ZiweiTransitScope;
+  label: string;
+  targetYear?: number;
+  targetMonth?: number;
+  targetDay?: number;
+  targetHour?: number;
+  targetMinute?: number;
+  solarDate?: string;
+  lunarDate?: string;
+  timeLabel?: string;
+  startAge?: number;
+  endAge?: number;
+  nominalAge?: number;
+  heavenlyStem: string;
+  earthlyBranch: string;
+  palaceBranch: number;
+  siHua: Record<string, SiHua>;
+  palaces: ZiweiTransitPalace[];
 }
 
 export interface SelfSihuaMark {
@@ -38,11 +91,19 @@ export interface Palace {
   stem: number;        // 0-9 (天干索引)
   name: string;        // 宫名
   stars: Star[];
+  originName?: string;
+  viewScope?: ZiweiReadingScope;
+  daxianName?: string;
+  liunianName?: string;
+  liuyueName?: string;
+  liuriName?: string;
+  liushiName?: string;
+  transitLabel?: string;
   daXianAge?: [number, number];   // 大限年龄段
   isCurrentDaXian?: boolean;
   isMingGong?: boolean;
   isShenGong?: boolean;
-  /** 宫干自化（倪师体系核心） */
+  /** 可选飞星派宫干自化标记；当前主排盘流程不启用 */
   selfSihua?: SelfSihuaMark[];
   /** 对宫地支索引（永远 = (branch + 6) % 12） */
   oppositeBranch?: number;
@@ -54,6 +115,14 @@ export interface Palace {
   borrowedFromName?: string;
   /** 若为空宫，借到的对宫主星名列表（结构化数据，文案层不再需要从文本反查） */
   borrowedStars?: string[];
+  /** 长生十二神 */
+  changsheng12?: string;
+  /** 博士十二神 */
+  boshi12?: string;
+  /** 将前十二神 */
+  jiangqian12?: string;
+  /** 岁前十二神 */
+  suiqian12?: string;
 }
 
 export interface DaXianSiHua {
@@ -75,6 +144,17 @@ export interface DaXian {
   siHua?: DaXianSiHua;   // 该大限四化（基于宫干）
 }
 
+export interface ZiweiMethodology {
+  engine: string;
+  profile: string;
+  yearBoundary: string;
+  leapMonth: string;
+  timeBasis: string;
+  layers: string;
+  calculated: string[];
+  notCalculated: string[];
+}
+
 export interface ZiweiChart {
   birthInfo: BirthInfo;
   lunarInfo: LunarInfo;
@@ -82,9 +162,12 @@ export interface ZiweiChart {
   shenGongBranch: number;    // 身宫地支
   wuxingJu: number;          // 五行局 (2,3,4,5,6)
   wuxingJuName: string;      // e.g. '水二局'
+  soulMaster: string;        // 命主
+  bodyMaster: string;        // 身主
   ziweiPos: number;          // 紫微星位置
   palaces: Palace[];         // 12宫，按地支0-11排序
   daXians: DaXian[];
   currentAge: number;
   currentDaXianIndex: number;
+  methodology: ZiweiMethodology;
 }

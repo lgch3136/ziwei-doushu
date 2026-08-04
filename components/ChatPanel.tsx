@@ -1,6 +1,14 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import {
+  AI_PROVIDER_CHOICES,
+  DEFAULT_AI_PROVIDER_CHOICE,
+  getAiProviderLabel,
+  type AiProviderChoice,
+} from '@/lib/ai/provider-options';
+import { readStoredAiProviderChoice, writeStoredAiProviderChoice } from '@/lib/ai/provider-storage';
+import { readTextEventStream, shouldFlushAssistantText } from '@/lib/ai/sse-client';
 import type { ZiweiChart } from '@/lib/ziwei/types';
 
 interface Message {
@@ -20,12 +28,17 @@ const PRESET_QUESTIONS = [
   '我的健康需要注意什么？',
   '今年的流年运势如何？',
 ];
-
 export default function ChatPanel({ chart }: ChatPanelProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [selectedProvider, setSelectedProvider] = useState<AiProviderChoice>(DEFAULT_AI_PROVIDER_CHOICE);
+  const [providerLabel, setProviderLabel] = useState('待提问');
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setSelectedProvider(readStoredAiProviderChoice());
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -33,55 +46,56 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
     }
   }, [messages]);
 
+  const handleProviderChange = (value: AiProviderChoice) => {
+    if (loading) return;
+    setSelectedProvider(value);
+    writeStoredAiProviderChoice(value);
+    setProviderLabel('待提问');
+  };
+
   const sendMessage = async (text: string) => {
     if (!text.trim() || loading) return;
     const userMsg: Message = { role: 'user', content: text };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setLoading(true);
+    setProviderLabel(`正在用 ${getAiProviderLabel(selectedProvider)} 整理`);
 
     try {
       const res = await fetch('/api/interpret', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chart, messages: [...messages, userMsg] }),
+        body: JSON.stringify({ chart, provider: selectedProvider, messages: [...messages, userMsg] }),
       });
 
       if (!res.ok) throw new Error('请求失败');
       if (!res.body) throw new Error('无响应流');
+      setProviderLabel(getAiProviderLabel(res.headers.get('X-AI-Provider') ?? selectedProvider) || '智能解读');
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
       let assistantText = '';
+      let displayedText = '';
+      const flushAssistantText = (force = false) => {
+        if (!shouldFlushAssistantText(assistantText, displayedText, force)) return;
+        displayedText = assistantText;
+        setMessages(prev => {
+          const updated = [...prev];
+          updated[updated.length - 1] = { role: 'assistant', content: displayedText };
+          return updated;
+        });
+      };
 
       setMessages(prev => [...prev, { role: 'assistant', content: '' }]);
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6);
-            if (data === '[DONE]') break;
-            try {
-              const parsed = JSON.parse(data);
-              const delta = parsed.delta?.text ?? '';
-              assistantText += delta;
-              setMessages(prev => {
-                const updated = [...prev];
-                updated[updated.length - 1] = { role: 'assistant', content: assistantText };
-                return updated;
-              });
-            } catch { /* skip */ }
-          }
-        }
-      }
+      await readTextEventStream(res.body, delta => {
+        assistantText += delta;
+        flushAssistantText();
+      });
+      flushAssistantText(true);
     } catch {
+      setProviderLabel('暂未完成');
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: '解读失败，请检查API配置或稍后重试。',
+        content: '解读暂时没有完成，命盘仍可正常查看，请稍后重试。',
       }]);
     } finally {
       setLoading(false);
@@ -92,8 +106,30 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
     <div className="flex flex-col h-full rounded-xl overflow-hidden card-glass">
       {/* 标题 */}
       <div className="px-4 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--t-border)' }}>
-        <h3 className="text-xs font-medium tracking-widest" style={{ color: 'var(--t-gold)' }}>AI 命盘解读</h3>
-        <p className="text-[10px] mt-0.5" style={{ color: 'var(--t-faint)' }}>倪海夏正宗紫微斗数 · 智慧解析</p>
+        <div className="chart-ai-head">
+          <div>
+            <h3 className="text-xs font-medium tracking-widest" style={{ color: 'var(--t-gold)' }}>智能命盘解读</h3>
+            <p className="text-[10px] mt-0.5" style={{ color: 'var(--t-faint)' }}>
+              {providerLabel} · 命盘结构与本地资料索引
+            </p>
+            <p className="text-[10px] mt-1" style={{ color: 'var(--t-faint)' }}>外部模型仅接收脱敏盘面摘要与提问，不发送姓名、出生日期和地点。</p>
+          </div>
+          <div className="ai-provider-switch chart-ai-provider-switch" aria-label="选择智能解读模型">
+            {AI_PROVIDER_CHOICES.map(choice => (
+              <button
+                key={choice.id}
+                type="button"
+                data-active={selectedProvider === choice.id}
+                onClick={() => handleProviderChange(choice.id)}
+                disabled={loading}
+                title={choice.hint}
+              >
+                <strong>{choice.shortLabel}</strong>
+                <span>{choice.hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* 消息列表 */}
@@ -119,8 +155,8 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
               <div
                 className="max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed"
                 style={msg.role === 'user' ? {
-                  background: 'rgba(212,168,67,0.1)',
-                  border: '1px solid rgba(212,168,67,0.2)',
+                  background: 'rgba(130,200,220,0.10)',
+                  border: '1px solid rgba(130,200,220,0.22)',
                   color: 'var(--t-gold)',
                 } : {
                   background: 'var(--t-card)',
@@ -159,7 +195,7 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
                   background: 'transparent',
                 }}
                 onMouseEnter={e => {
-                  e.currentTarget.style.borderColor = 'rgba(212,168,67,0.3)';
+                  e.currentTarget.style.borderColor = 'rgba(130,200,220,0.34)';
                   e.currentTarget.style.color = 'var(--t-gold)';
                 }}
                 onMouseLeave={e => {
@@ -196,8 +232,8 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
             disabled={loading || !input.trim()}
             className="px-3 py-2 rounded-lg text-xs font-medium transition-all disabled:opacity-30 disabled:cursor-not-allowed"
             style={{
-              background: 'rgba(212,168,67,0.15)',
-              border: '1px solid rgba(212,168,67,0.25)',
+              background: 'rgba(130,200,220,0.15)',
+              border: '1px solid rgba(130,200,220,0.25)',
               color: 'var(--t-gold)',
             }}
           >

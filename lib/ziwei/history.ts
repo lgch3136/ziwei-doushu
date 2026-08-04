@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import type { BirthFormState } from '@/components/BirthForm';
+import { formatBirthFormTime } from './share';
 
 const STORAGE_KEY = 'ziwei_history';
 const MAX_ENTRIES = 10;
@@ -9,6 +10,21 @@ export interface HistoryEntry {
   label: string;
   form: BirthFormState;
   savedAt: number;
+}
+
+export function isSameHistoryForm(left: BirthFormState, right: BirthFormState) {
+  return left.name.trim() === right.name.trim()
+    && left.year === right.year
+    && left.month === right.month
+    && left.day === right.day
+    && left.gender === right.gender
+    && left.unknownTime === right.unknownTime
+    && (left.timePrecision ?? 'clock') === (right.timePrecision ?? 'clock')
+    && left.clockHour === right.clockHour
+    && left.clockMinute === right.clockMinute
+    && left.province === right.province
+    && left.city === right.city
+    && left.longitude === right.longitude;
 }
 
 export function useHistory() {
@@ -25,6 +41,7 @@ export function useHistory() {
     const label = [
       form.name,
       `${form.year}年${form.month}月${form.day}日`,
+      formatBirthFormTime(form),
       form.city || form.province || '',
       form.gender === 'male' ? '男' : '女',
     ].filter(Boolean).join(' · ');
@@ -37,15 +54,8 @@ export function useHistory() {
     };
 
     setHistory(prev => {
-      // 去重：相同出生年月日+性别+时辰视为同一条记录
-      const deduped = prev.filter(e =>
-        !(e.form.year === form.year &&
-          e.form.month === form.month &&
-          e.form.day === form.day &&
-          e.form.gender === form.gender &&
-          e.form.clockHour === form.clockHour &&
-          e.form.clockMinute === form.clockMinute)
-      );
+      // 只有完整身份与校时信息相同才合并，避免不同地点或未知时辰命盘互相覆盖。
+      const deduped = prev.filter(entry => !isSameHistoryForm(entry.form, form));
       const updated = [entry, ...deduped].slice(0, MAX_ENTRIES);
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(updated)); } catch {}
       return updated;

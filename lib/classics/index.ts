@@ -88,6 +88,9 @@ export function searchClassics(query: string, limit = 30): SearchHit[] {
           paragraphId: p.id,
           snippet,
           text: p.text,
+          textType: p.textType ?? book.contentStatus,
+          sourceUrl: p.sourceUrl ?? book.sourceUrl,
+          boundary: p.boundary,
         });
 
         if (hits.length >= limit) return hits;
@@ -106,4 +109,4 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#039;');
 }
 
-export type { Book, Chapter, Paragraph, SearchHit } from './types';
+export type { Book, Chapter, ClassicTextType, Paragraph, SearchHit } from './types';
