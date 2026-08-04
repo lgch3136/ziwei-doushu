@@ -1,8 +1,9 @@
 import type { MetadataRoute } from 'next';
-
-const BASE_URL = 'https://wdyziweidoushu666.com';
+import { getSiteUrl } from '@/lib/shared/site-url';
 
 export default function robots(): MetadataRoute.Robots {
+  const baseUrl = getSiteUrl();
+
   return {
     rules: [
       {
@@ -11,7 +12,7 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ['/api/', '/preview-versions/'],
       },
     ],
-    sitemap: `${BASE_URL}/sitemap.xml`,
-    host: BASE_URL,
+    sitemap: `${baseUrl}/sitemap.xml`,
+    host: baseUrl,
   };
 }

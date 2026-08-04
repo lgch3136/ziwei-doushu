@@ -5,9 +5,9 @@
 
 import { astro } from 'iztro';
 import { Solar } from 'lunar-javascript';
-import type { BirthInfo, LunarInfo, Star, Palace, DaXian, DaXianSiHua, ZiweiChart } from './types';
+import type { BirthInfo, LunarInfo, Star, Palace, DaXian, ZiweiChart } from './types';
 import { BRANCHES, STEMS } from './constants';
-// 飞星派工具仅供导出，不再在排盘时调用（倪师《天纪 03》：四化星永远固定不动）
+// 飞星派工具仅供独立研究；主排盘以 iztro 返回的本命与限运层为准。
 // import { detectSelfSihua, getSiHuaByStem } from './sihua';
 
 // ─── 农历信息（兼容保留）────────────────────────────────────────
@@ -39,17 +39,28 @@ function mapBrightness(b?: string): 'bright' | 'normal' | 'dim' {
 const SHA_STARS = new Set(['擎羊', '陀罗', '火星', '铃星', '地空', '地劫',
   '天空', '旬空', '截路', '大耗', '天使', '天伤']);
 const LUCKY_STARS = new Set(['文昌', '文曲', '左辅', '右弼', '天魁', '天钺',
-  '禄存', '天马', '天官', '天福', '天才', '天寿', '三台', '八座', '恩光',
-  '天贵', '台辅', '龙池', '凤阁', '红鸾', '天喜', '孤辰', '寡宿']);
+    '禄存', '天马', '天官', '天福', '天才', '天寿', '三台', '八座', '恩光',
+    '天贵', '台辅', '龙池', '凤阁']);
 
-function mapStarType(starName: string, iztroType: string): Star['type'] {
+export function mapStarType(starName: string, iztroType: string): Star['type'] {
   if (SHA_STARS.has(starName)) return 'sha';
   if (LUCKY_STARS.has(starName)) return 'lucky';
   const t = (iztroType ?? '').toLowerCase();
   if (t === '主星' || t === 'major') return 'major';
   if (t === '煞星' || t === 'tough') return 'sha';
-  if (t === '吉星' || t === 'soft' || t === '禄存' || t === '天马') return 'lucky';
+  if (
+    t === '吉星' ||
+    t === 'soft' ||
+    t === 'lucun' ||
+    t === 'tianma' ||
+    t === '禄存' ||
+    t === '天马'
+  ) return 'lucky';
   return 'minor';
+}
+
+function localSolarDate(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
 
 // ─── 五行局名称 → 数字 ──────────────────────────────────────────
@@ -64,7 +75,10 @@ function parseWuxingJu(name: string): number {
 
 // ─── 主函数：生成命盘 ────────────────────────────────────────────
 export function generateChart(birthInfo: BirthInfo): ZiweiChart {
-  const { year, month, day, hour, gender } = birthInfo;
+  const { hour, gender } = birthInfo;
+  const year = birthInfo.localMeanSolarYear ?? birthInfo.year;
+  const month = birthInfo.localMeanSolarMonth ?? birthInfo.month;
+  const day = birthInfo.localMeanSolarDay ?? birthInfo.day;
 
   // 调用 iztro 排盘
   const solarDate = `${year}-${month}-${day}`;
@@ -82,17 +96,22 @@ export function generateChart(birthInfo: BirthInfo): ZiweiChart {
         name:       s.name as string,
         type:       'major' as const,
         brightness: mapBrightness(s.brightness as string),
+        brightnessLabel: (s.brightness as string) || undefined,
         siHua:      s.mutagen as Star['siHua'],
       })),
       ...(p.minorStars ?? []).map(s => ({
-        name:  s.name as string,
-        type:  mapStarType(s.name as string, s.type as string),
-        siHua: s.mutagen as Star['siHua'],
+        name:            s.name as string,
+        type:            mapStarType(s.name as string, s.type as string),
+        brightness:      mapBrightness(s.brightness as string),
+        brightnessLabel: (s.brightness as string) || undefined,
+        siHua:           s.mutagen as Star['siHua'],
       })),
       ...(p.adjectiveStars ?? []).map(s => ({
-        name:  s.name as string,
-        type:  'minor' as const,
-        siHua: s.mutagen as Star['siHua'],
+        name:            s.name as string,
+        type:            mapStarType(s.name as string, s.type as string),
+        brightness:      mapBrightness(s.brightness as string),
+        brightnessLabel: (s.brightness as string) || undefined,
+        siHua:           s.mutagen as Star['siHua'],
       })),
     ];
 
@@ -106,12 +125,17 @@ export function generateChart(birthInfo: BirthInfo): ZiweiChart {
       isMingGong:    p.name === '命宫',
       isShenGong:    p.isBodyPalace ?? false,
       isCurrentDaXian: false,
+      changsheng12:  p.changsheng12 as string,
+      boshi12:       p.boshi12 as string,
+      jiangqian12:   p.jiangqian12 as string,
+      suiqian12:     p.suiqian12 as string,
     };
   });
 
-  // ── 当前年龄 & 大限 ──
-  const currentYear = new Date().getFullYear();
-  const currentAge  = currentYear - year;
+  // ── 当前虚岁 & 大限 ──
+  const now = new Date();
+  const currentHoroscope = astrolabe.horoscope(localSolarDate(now), hour);
+  const currentAge = currentHoroscope.age.nominalAge;
 
   palaces.forEach(p => {
     if (p.daXianAge && currentAge >= p.daXianAge[0] && currentAge <= p.daXianAge[1]) {
@@ -139,13 +163,14 @@ export function generateChart(birthInfo: BirthInfo): ZiweiChart {
   const shenGongBranch = BRANCHES.indexOf(astrolabe.earthlyBranchOfBodyPalace as string);
   const wuxingJuName   = astrolabe.fiveElementsClass as string;
   const wuxingJu       = parseWuxingJu(wuxingJuName);
+  const soulMaster     = astrolabe.soul as string;
+  const bodyMaster     = astrolabe.body as string;
 
   // ── 紫微星位置 ──
   const ziweiPalace = palaces.find(p => p.stars.some(s => s.name === '紫微' && s.type === 'major'));
   const ziweiPos    = ziweiPalace?.branch ?? 0;
 
-  // ── 大限数组（倪师《天纪》正统：四化永远固定，大限只看宫位移动）──
-  // 不再生成 daXians[].siHua / stemIndex / stemName（飞星派字段已下线）
+  // ── 大限数组：宫位与年龄区间直接使用 iztro 本命盘数据 ──
   const daXians: DaXian[] = palaces
     .filter(p => p.daXianAge)
     .sort((a, b) => a.daXianAge![0] - b.daXianAge![0])
@@ -156,7 +181,7 @@ export function generateChart(birthInfo: BirthInfo): ZiweiChart {
       palaceName:   p.name,
     }));
 
-  // 宫干自化已下线（倪师不主张飞星派宫干自化论）
+  // 当前主流程不生成宫干自化；相关工具保留在独立研究模块。
 
   const currentDaXianIndex = daXians.findIndex(
     dx => currentAge >= dx.startAge && currentAge <= dx.endAge,
@@ -172,10 +197,24 @@ export function generateChart(birthInfo: BirthInfo): ZiweiChart {
     shenGongBranch: shenGongBranch >= 0 ? shenGongBranch : 0,
     wuxingJu,
     wuxingJuName,
+    soulMaster,
+    bodyMaster,
     ziweiPos,
     palaces,
     daXians,
     currentAge,
     currentDaXianIndex,
+    methodology: {
+      engine: 'iztro 2.5.x',
+      profile: 'iztro 默认三合排盘配置；本命、限运和页面使用同一配置，不混入宫干自化或来因宫。',
+      yearBoundary: '本命年界与流年换年沿用 iztro 默认 normal 口径（正月初一）；立春换年属于另一可选口径，本版本尚未开放切换。',
+      leapMonth: '闰月采用 fixLeap=true 的十五日分月口径；闰月边界出生者应以另一口径复盘比对。',
+      timeBasis: birthInfo.longitude !== undefined
+        ? `${birthInfo.timeZone ? `保留出生地民用时刻与时区 ${birthInfo.timeZone}；` : ''}按时区标准经线与出生地经度差另算地方平太阳时；未计均时差，不宣称完整天文真太阳时。晚子时使用 iztro 独立索引，不重复换日。`
+        : '未提供出生地时按北京时间排盘；晚子时使用 iztro 独立索引，不重复换日。',
+      layers: '本命盘取本命星曜与生年四化；大限、流年、流月、流日、流时宫位与四化取 iztro horoscope。大限与流年保留动态曜，月、日、时细层不额外叠加流曜；合参时按由长至短的层级保留来源。',
+      calculated: ['命宫、身宫与五行局', '主星、辅曜、杂曜与原始庙旺标签', '长生、博士、将前、岁前十二神', '本命、大限、流年、流月、流日与流时宫位及四化'],
+      notCalculated: ['小限', '流分与流秒', '宫干自化与来因宫', '格局富贵贫贱评级', '具体事件与吉凶概率'],
+    },
   };
 }

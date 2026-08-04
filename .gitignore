@@ -1,5 +1,7 @@
 node_modules/
 .next/
+.lan-server/
+.codex-screens/
 .vercel/
 .env*
 !.env.example
